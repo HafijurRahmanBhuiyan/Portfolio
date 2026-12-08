@@ -50,13 +50,22 @@ function run(command, args, options = {}) {
   });
 }
 
+// The API's readiness probe can spend up to its PostgreSQL
+// connectionTimeoutMillis (server.js) waiting for a dead database before it
+// reports 503. Each poll must outlive that server-side timeout; otherwise the
+// poller aborts the very response it is waiting for and only ever sees
+// TimeoutError.
+const REQUEST_TIMEOUT_MS = 15_000;
+
 async function waitFor(url, expected, timeoutMs = 180_000) {
   const deadline = Date.now() + timeoutMs;
   let lastError = 'not started';
   while (Date.now() < deadline) {
     try {
       const response = await fetch(url, {
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(
+          Math.min(REQUEST_TIMEOUT_MS, Math.max(1000, deadline - Date.now())),
+        ),
       });
       if (response.status === expected) return response;
       lastError = `HTTP ${response.status}`;
