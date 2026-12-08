@@ -946,23 +946,41 @@
   // 16. Interactive Projects Filter (AI, Full-Stack, Trading)
   // =========================================================================
   var pfilterBtns = document.querySelectorAll('.pfilter-btn');
+
+  function activeProjectFilter() {
+    var activeBtn = document.querySelector('.pfilter-btn.active');
+    return activeBtn ? activeBtn.getAttribute('data-pfilter') : 'all';
+  }
+
+  function applyProjectFilter(pfilter) {
+    pfilter = pfilter || 'all';
+    document.querySelectorAll('.pcard').forEach(function (pcard) {
+      var pcat = (pcard.getAttribute('data-pcat') || '').split(/\s+/);
+      var matches = pfilter === 'all' || pcat.indexOf(pfilter) !== -1;
+      if (matches) {
+        pcard.style.display = '';
+        pcard.classList.add('in');
+      } else {
+        pcard.style.display = 'none';
+        pcard.classList.remove('in');
+      }
+    });
+  }
+
   pfilterBtns.forEach(function (btn) {
     btn.addEventListener('click', function () {
       playClickSound();
       pfilterBtns.forEach(function (b) { b.classList.remove('active'); });
       btn.classList.add('active');
-      var pfilter = btn.getAttribute('data-pfilter');
-
-      document.querySelectorAll('.pcard').forEach(function (pcard) {
-        var pcat = pcard.getAttribute('data-pcat') || '';
-        if (pfilter === 'all' || pcat.indexOf(pfilter) !== -1) {
-          pcard.style.display = '';
-          pcard.classList.add('in');
-        } else {
-          pcard.style.display = 'none';
-        }
-      });
+      applyProjectFilter(btn.getAttribute('data-pfilter'));
     });
+  });
+
+  // Apply the default "All Projects" view on load and re-apply it whenever
+  // async project data replaces the grid, so cards are never left hidden.
+  applyProjectFilter(activeProjectFilter());
+  document.addEventListener('portfolio:projects-rendered', function () {
+    applyProjectFilter(activeProjectFilter());
   });
 
   // =========================================================================

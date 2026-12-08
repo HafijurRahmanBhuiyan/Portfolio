@@ -69,6 +69,14 @@ test('rejects duplicate unsafe identifier syntax and malformed tags', () => {
   assert.throws(() => cleanProject({ ...valid, tags: ['ok\u0000bad'] }));
 });
 
+test('normalizes visibility and rejects non-boolean hidden values', () => {
+  assert.equal(cleanProject(valid).hidden, false);
+  assert.equal(cleanProject({ ...valid, hidden: true }).hidden, true);
+  assert.equal(cleanProject({ ...valid, hidden: false }).hidden, false);
+  for (const hidden of [null, 'true', 1, {}, []])
+    assert.throws(() => cleanProject({ ...valid, hidden }), String(hidden));
+});
+
 test('rejects control characters while allowing normal line breaks', () => {
   assert.throws(() =>
     cleanProject({ ...valid, description: 'safe\u0000unsafe' }),

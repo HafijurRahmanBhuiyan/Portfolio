@@ -134,6 +134,23 @@ body {
   border: 1px solid var(--border);
   border-radius: 10px;
 }
+.project-row.is-hidden {
+  opacity: 0.55;
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.015);
+}
+.project-row.is-hidden .project-title {
+  color: var(--muted);
+}
+.hidden-badge {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font: 600 0.68rem var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
 .project-title {
   flex: 1 1 180px;
   min-width: 0;
@@ -178,8 +195,20 @@ body {
   margin-left: auto;
 }
 .project-row-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 8px 12px;
   font-size: 13px;
+}
+.delete-project {
+  border-color: rgba(255, 128, 128, 0.4);
+  color: #ff9a9a;
+}
+.delete-project:hover {
+  border-color: #ff8080;
+  background: rgba(255, 128, 128, 0.12);
+  color: #ffb3b3;
 }
 .project-toolbar {
   display: flex;

@@ -1,388 +1,581 @@
 # Hafijur Rahman Bhuiyan — Personal Portfolio
 
-A responsive portfolio powered by a **Next.js frontend, Express.js API, and PostgreSQL**. Docker Compose starts the web app, API, and database together; project changes made in Developer Mode are stored in PostgreSQL and shown on the public portfolio.
+A responsive, database-backed personal portfolio built with **Next.js**, **Express**, and **PostgreSQL**. The public site is server-rendered from repository-controlled HTML, while projects, logos, and visibility state are managed from an authenticated Developer Mode dashboard at `/developer`.
 
-The site is a résumé in browser form: an ambient Web Audio soundscape, an animated canvas particle field, filterable skills and project grids, 3D card inspection modals, and a full light/dark theme system.
+Docker Compose starts the complete stack with one command: Next.js web app, Express API, and PostgreSQL.
+
+**Live site:** https://hafijurrahmanbhuiyan.github.io/Portfolio/
+
+> The GitHub Pages link is the public static preview. Developer Mode, logo uploads, hide/show, delete, and database-backed project editing require the full Next.js + API + PostgreSQL stack described below.
 
 ---
 
 ## Live Link: https://hafijurportfolio.vercel.app
 ## Table of Contents
 
+- [Overview](#overview)
 - [Highlights](#highlights)
 - [Tech Stack](#tech-stack)
+- [Architecture](#architecture)
 - [Project Structure](#project-structure)
-- [Feature Tour](#feature-tour)
-- [Design System](#design-system)
-- [Audio Engine](#audio-engine)
-- [Local Development](#local-development)
+- [Features](#features)
+- [Quick Start](#quick-start)
+- [Environment Variables](#environment-variables)
+- [Developer Mode](#developer-mode)
+- [API Reference](#api-reference)
+- [Database](#database)
 - [Security](#security)
 - [Testing](#testing)
 - [Deployment](#deployment)
-- [Customization Guide](#customization-guide)
-- [Browser Support](#browser-support)
+- [Customization](#customization)
 - [Accessibility](#accessibility)
 - [Performance](#performance)
+- [Browser Support](#browser-support)
+- [Troubleshooting](#troubleshooting)
 - [Known Limitations](#known-limitations)
+- [Author](#author)
+- [License](#license)
+
+---
+
+## Overview
+
+The project has two surfaces:
+
+1. **Public portfolio** — the marketing/résumé site with an animated hero, skills and project filters, project detail modals, theme switching, ambient audio, and responsive navigation.
+2. **Developer Mode** — an authenticated dashboard for creating, editing, hiding, deleting, and reordering projects stored in PostgreSQL.
+
+The public page is rendered by `app/page.js` from the trusted `index.html` body. The admin page is rendered by `app/developer/page.js` from `developer.html`. Both HTML files pass through `lib/trusted-html.js`, which strips scripts and inline event handlers before the markup is sent to React. Project data is not interpolated into that HTML; it is fetched from the API and inserted into the DOM with safe DOM APIs.
+
+Projects are stored with their full display metadata in the `projects.data` JSONB column. The public API excludes hidden projects server-side, so a hidden project never reaches the browser.
 
 ---
 
 ## Highlights
 
-|                              |                                                                                                                  |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| **Database-backed projects** | Existing projects and new entries are read from PostgreSQL and updated through the authenticated admin dashboard |
-| **Single-command startup**   | Docker Compose builds and runs Next.js, Express, and PostgreSQL together                                         |
-| **18 feature modules**       | One organized IIFE in `js/script.js`, each module in its own numbered, commented section                         |
-| **Synthesized audio**        | A generative ambient soundscape built live with the Web Audio API — no audio files to download                   |
-| **Dual theme**               | Obsidian-dark default and a full light theme, driven by CSS custom properties and persisted to `localStorage`    |
-| **Themeable in one place**   | ~40 design tokens in `:root` control the entire visual language                                                  |
+| Area                 | What it does                                                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **Projects**         | PostgreSQL-backed project cards, editable from Developer Mode without rebuilding the frontend                                  |
+| **Hide / Show**      | Removes a project from the public portfolio while keeping it visible in Developer Mode; reversible at any time                 |
+| **Permanent delete** | Deletes a project from PostgreSQL after an explicit confirmation dialog; not a soft delete                                     |
+| **Ordering**         | Drag-and-drop and keyboard-accessible Move up / Move down controls, saved through an ETag-checked transaction                  |
+| **Images**           | Authenticated logo uploads with magic-byte validation, random filenames, and a 2 MB limit                                      |
+| **Security**         | Argon2id admin authentication, opaque HTTP-only sessions, CSRF protection, trusted-origin checks, rate limiting, audit records |
+| **Deployment**       | Managed Vercel + Render + Neon topology or self-hosted Docker Compose                                                          |
+| **Quality gates**    | Unit/static tests, disposable integration/browser/smoke stacks, Compose validation, build checks, secret scanning, CI          |
 
 ---
 
 ## Tech Stack
 
-| Layer       | Choice                                     | Rationale                                                                      |
-| ----------- | ------------------------------------------ | ------------------------------------------------------------------------------ |
-| Markup      | HTML5                                      | Semantic landmarks (`header`/`nav`/`main`/`section`/`footer`), ARIA attributes |
-| Styling     | CSS3                                       | Custom properties, Grid, Flexbox, `clamp()` fluid type, keyframe animations    |
-| Behavior    | Vanilla JavaScript (ES5-compatible syntax) | Web Audio API, Canvas 2D, IntersectionObserver, `matchMedia`                   |
-| Icons       | Inline SVG                                 | Zero icon-font requests, inherits `currentColor`, styleable via CSS            |
-| Fonts       | Sora / Inter / JetBrains Mono              | Self-hosted path via Google Fonts with `preconnect`                            |
-| Frontend    | Next.js App Router + React                 | Server-rendered portfolio markup with optimized production build               |
-| API         | Node.js + Express                          | Authenticated project management API with HTTP-only admin sessions             |
-| Database    | PostgreSQL                                 | Persistent project records in a named Docker volume                            |
-| Media       | Docker volume                              | Uploaded project logos served by the API and kept across redeploys             |
-| Containers  | Docker Compose                             | One command starts the complete stack                                          |
-| Media index | `metadata.json`                            | Lightweight capability descriptor for search/agent indexing                    |
+| Layer         | Choice                                  | Notes                                                                        |
+| ------------- | --------------------------------------- | ---------------------------------------------------------------------------- |
+| Frontend      | Next.js 15 App Router, React 19         | Server-rendered portfolio shell with client-side behavior loaded from `/js/` |
+| Public markup | `index.html`                            | Trusted source body rendered by `app/page.js`                                |
+| Admin markup  | `developer.html`                        | Trusted source body rendered by `app/developer/page.js`                      |
+| Styling       | CSS3 custom properties, Grid, Flexbox   | Dark/light themes, fluid `clamp()` type, reduced-motion support              |
+| Behavior      | Vanilla JavaScript                      | Audio engine, canvas particles, filters, modal, admin dashboard              |
+| API           | Node.js 22 + Express 5                  | Authentication, project CRUD, uploads, health/readiness                      |
+| Database      | PostgreSQL 17                           | Projects, sessions, login attempts, collection version, audit log            |
+| Uploads       | Persistent volume / Render disk         | Logos served from `/api/uploads/...`                                         |
+| Containers    | Docker Compose                          | Development, test, and production profiles                                   |
+| Tests         | Node test runner + Playwright           | Unit, static, integration, browser, smoke, and Compose checks                |
+| Deployment    | Vercel, Render, Neon, or Docker Compose | Browser always calls same-origin relative `/api/...` paths                   |
+
+---
+
+## Architecture
+
+```text
+Browser
+  │
+  ├── /                 ──► Next.js web app ──► index.html body + /js/projects.js
+  ├── /developer        ──► Next.js web app ──► developer.html body + /js/admin.js
+  └── /api/:path*       ──► Next.js rewrite ──► Express API ──► PostgreSQL
+                                                   │
+                                                   └──► UPLOAD_DIR (logos)
+```
+
+- In Docker, Next.js rewrites `/api/*` to the internal `api` service on port `4000`.
+- On Vercel, Next.js rewrites `/api/*` to the Render API using the server-only `API_INTERNAL_URL`.
+- The browser never receives the API origin and always uses relative `/api/...` paths.
+- Uploaded logos are served by the Express API, not copied into the Next.js build.
 
 ---
 
 ## Project Structure
 
-```
+```text
 .
-├── index.html              # 682 lines — all markup and content
+├── app/
+│   ├── page.js                  # Public portfolio route
+│   ├── developer/page.js        # Developer Mode route
+│   ├── layout.js                # Metadata, fonts, global styles
+│   ├── portfolio-behavior.js    # Loads /js/projects.js and /js/script.js
+│   ├── developer/behavior.js    # Loads /js/admin.js
+│   └── site.css                 # Admin/page-level styles
+├── index.html                   # Trusted public portfolio markup
+├── developer.html               # Trusted Developer Mode markup and inline CSS
 ├── css/
-│   └── style.css           # 1519 lines — design system + all component styles
+│   └── style.css                # Public design system and component styles
 ├── js/
-│   └── script.js           # 1156 lines — all behavior, one commented IIFE
-├── assets/
-│   ├── favicon/            # 14 files — .ico, .svg, 16→512px PNGs, apple-touch-icons
-│   ├── logos/              # 5 project card screenshots (ai-career-agent, servico, …)
-│   ├── profile.jpg         # hero portrait
-│   └── resume.pdf          # downloadable CV
-├── app/                    # Next.js routes and responsive portfolio shell
-├── server.js               # Express API, upload handling, and PostgreSQL initialization
-├── docker-compose.yml      # Web, API, PostgreSQL, and persistent data/upload volumes
-├── Dockerfile              # Multi-stage production image
-├── projects.json           # One-time initial project seed
-├── package.json            # scripts + the single express dependency
-├── metadata.json           # name / description / capabilities descriptor
-└── README.md
+│   ├── script.js                # Public behavior modules
+│   ├── projects.js              # Public project API rendering
+│   └── admin.js                 # Developer Mode dashboard
+├── public/
+│   ├── css/style.css            # Runtime copy served by Next.js
+│   ├── js/                      # Runtime copies served by Next.js
+│   └── assets/                  # Runtime profile/resume assets
+├── server.js                    # Express API
+├── lib/
+│   ├── config.js                # Environment policy and production validation
+│   ├── deployment.js            # Rewrite/database URL helpers
+│   ├── migrations.js            # Advisory-locked migration runner
+│   ├── projects.js              # Project validation and normalization
+│   ├── runtime.js               # API port and upload directory resolution
+│   └── trusted-html.js          # Trusted HTML extraction boundary
+├── migrations/                  # Additive SQL migrations
+├── scripts/                     # Password hash, test stacks, smoke, build scrubbers
+├── tests/                       # Unit, static, integration, and browser tests
+├── projects.json                # Initial seed, used only when projects is empty
+├── metadata.json                # Lightweight project descriptor
+├── Dockerfile                   # Multi-stage Node 22 image
+├── docker-compose.yml           # Production profile
+├── docker-compose.dev.yml       # Local development profile
+├── docker-compose.test.yml      # Disposable integration/test profile
+├── next.config.mjs              # API rewrite and common headers
+└── middleware.js                # Page CSP nonce and HSTS
 ```
+
+### Source and runtime copies
+
+Next.js serves static files from `public/`. The public JavaScript and main stylesheet therefore exist in two places:
+
+- `js/script.js` ↔ `public/js/script.js`
+- `js/projects.js` ↔ `public/js/projects.js`
+- `js/admin.js` ↔ `public/js/admin.js`
+- `css/style.css` ↔ `public/css/style.css`
+
+Keep each pair identical. `npm run check:duplicates` verifies that security-sensitive source/public copies do not drift.
 
 ---
 
-## Feature Tour
-
-### 1. Ambient background music (Web Audio API)
-
-A generative soundscape in D Dorian — layered sine/triangle oscillator pads with chorus detuning, a resonant low-pass filter, and a feedback delay for space. Occasional Rhodes-style bell chimes land on pentatonic notes. Master gain fades in over 1.8s and out over 1.2s. Toggled from the speaker button in the nav; the icon animates into a 3-bar EQ visualizer while playing. See [Audio Engine](#audio-engine).
-
-### 2. Dual theme system
-
-Dark (obsidian) and light themes, toggled from the nav. An inline blocking script in `<head>` applies the stored preference before first paint, eliminating the flash-of-wrong-theme. Persisted under `localStorage['hrb-theme']`.
-
-### 3. Animated canvas background
-
-A Canvas 2D particle field with drifting nodes and connecting proximity lines, layered over a CSS cyber-grid and three floating gradient orbs.
-
-### 4. Cursor spotlight
-
-A radial glow follows the pointer via `pointermove`, driven by CSS custom properties for zero-reflow tracking.
-
-### 5. Hero role typewriter + live clock
-
-Four roles cycle with a type/delete animation, alongside a live Dhaka (Asia/Dhaka) clock.
-
-### 6. Interactive developer terminal
-
-A tabbed faux terminal (`about` / `skills` / `terminal` panes) with syntax-colored output — a compact, skimmable summary of the résumé.
-
-### 7. Filterable skills grid
-
-Six discipline filters — All, Languages, Frontend, Backend & APIs, Databases, Tools & DevOps, AI/ML — filtering the skill cards by `data-category`.
-
-### 8. Filterable project grid
-
-Six projects filterable by AI & Automation, Full-Stack Systems, and Trading & Web via `data-pcat`.
-
-### 9. 3D magnetic hover engine
-
-Cards tilt toward the cursor with perspective transforms and a subtle magnetic pull, disabled automatically for touch devices and reduced-motion users.
-
-### 10. Project inspection modal
-
-Clicking a project opens a detail modal with a 3D flip between the project overview and its technical detail pane, drag-to-rotate on touch, background scroll lock, and `Escape` to dismiss.
-
-### 11. Scroll orchestration
-
-Scroll-progress beam, floating scroll-depth pill, back-to-top button, active-section nav highlighting (IntersectionObserver), and bidirectional reveal-on-scroll animations.
-
-### 12. Toast feedback system
-
-An `aria-live` toast region announces every interaction — theme switches, filters, audio toggles, resume downloads.
-
-### 13. Mobile navigation
-
-A slide-in drawer with hamburger toggle, outside-click dismissal, `Escape` to close, and link-click auto-close.
-
-### 14. SEO & social metadata
-
-Open Graph and Twitter card tags, a canonical description, a skip link, and a complete favicon/apple-touch-icon set across 14 sizes.
-
----
-
-## Design System
-
-All visual decisions live in CSS custom properties at the top of `css/style.css`, in two blocks: the dark defaults on `:root` and the light overrides on `:root[data-theme="light"]`.
-
-```css
-:root {
-  --bg: #030712; /* page background      */
-  --surface: #0b132b; /* raised surfaces      */
-  --text: #f8fafc; /* primary text         */
-  --accent: #3b82f6; /* primary accent       */
-  --accent-cyan: #00f0ff; /* secondary accent     */
-  --accent-gradient: linear-gradient(
-    135deg,
-    #00f0ff 0%,
-    #3b82f6 45%,
-    #8b5cf6 100%
-  );
-  --shadow-lg: 0 25px 60px -15px rgba(0, 0, 0, 0.85);
-  --mono: 'JetBrains Mono', ui-monospace, monospace;
-  --head: 'Sora', sans-serif;
-  --body: 'Inter', sans-serif;
-}
-```
-
-Changing a token re-themes the entire site in both modes. Additional conventions:
-
-- **Fluid type** — `clamp()` for all responsive headings and spacing
-- **Glass surfaces** — translucent cards with `backdrop-filter` and 1px hairline borders
-- **Reduced motion** — a `prefers-reduced-motion: reduce` block disables animation globally
-
----
-
-## Audio Engine
-
-`js/script.js` section 2 is a self-contained generative music engine. No audio files ship with the site.
-
-**Signal chain**
-
-```
-oscillator pairs (sine + detuned triangle)
-        │
-        ▼
-   voiceGain  ── 0.016 / voiceIndex, equal-power attack/release
-        │
-        ▼
-  lowpass BiquadFilter  ── 520 Hz, Q 1.2
-        │
-        ▼
-  musicMasterGain  ── master volume, 1.8s fade-in / 1.2s fade-out
-        │
-        ├──► delayNode ⇄ delayGain (0.38s, 0.28 feedback)  ── wet echo
-        ▼
-  audioCtx.destination
-```
-
-**Musical design**
-
-- **Progression** — a four-chord loop in D Dorian: Dm9 → B♭maj7 → Gm7 → Am7
-- **Pad voices** — five oscillators per chord, each a detuned sine/triangle pair, each level scaled by `1 / (i + 1)` so the chord builds from bass upward
-- **Bell chimes** — pentatonic hits (D4–E5) at 1.2s, 3.8s and 5.6s into each 7.5s chord
-- **Voice hygiene** — the voice list is capped and trimmed so long sessions cannot leak oscillators
-
-**Key parameters**
-
-| Parameter        | Value             | Location                 |
-| ---------------- | ----------------- | ------------------------ |
-| Master volume    | `0.6`             | `js/script.js:145`       |
-| Pad voice level  | `0.016 / (i + 1)` | `js/script.js:71`        |
-| Bell chime peak  | `0.026`           | `js/script.js:103`       |
-| Delay feedback   | `0.28` @ 0.38s    | `js/script.js:157`       |
-| UI sound effects | `0.025`–`0.035`   | `js/script.js:238`–`241` |
-
-> **Browser autoplay policy:** the site attempts to start the soundscape on page load. Browsers may block audible autoplay, especially on a new deployed origin; when that happens, the soundscape starts on the visitor's first trusted interaction. The speaker button remains available to pause or resume it.
-
----
-
-## Local Development
-
-Prerequisites: Docker Compose v2 and Node.js 22 for the password helper.
-
-1. Copy the example file and keep the result ignored by Git:
-
-   ```bash
-   cp .env.example .env
-   ```
-
-2. Generate the admin password hash. The helper reads the password from stdin and never prints it:
-
-   ```bash
-   read -s ADMIN_PASSWORD_INPUT
-   printf '%s' "$ADMIN_PASSWORD_INPUT" | node scripts/hash-admin-password.mjs
-   unset ADMIN_PASSWORD_INPUT
-   ```
-
-   Put the single-line output in `.env` wrapped in single quotes, because Argon2id hashes contain `$`:
-
-   ```dotenv
-   ADMIN_PASSWORD_HASH='$argon2id$...'
-   ```
-
-   The password you typed is the login password. `ADMIN_EMAIL` in `.env` is the login email. Set a unique `POSTGRES_PASSWORD`; the development profile has a development-only `SESSION_SECRET` fallback, but a random value is preferred.
-
-3. Validate the Compose configuration without printing resolved secrets:
-
-   ```bash
-   docker compose -f docker-compose.dev.yml config -q
-   ```
-
-4. Start the explicit development profile:
-
-   ```bash
-   docker compose -f docker-compose.dev.yml up --build
-   ```
-
-Open `http://localhost:3000` and the admin dashboard at `http://localhost:3000/developer`.
-
-The development profile sets `NODE_ENV=development`, `APP_ENV=development`, `HTTPS_TERMINATED=false`, HTTP localhost origins, no host-published PostgreSQL port, and the separate `portfolio-db-dev` volume. It still requires a valid `ADMIN_PASSWORD_HASH`; authentication is never disabled. Do not use this file for production.
-
-Stop the stack with `Ctrl+C`, then remove the containers:
-
-```bash
-docker compose -f docker-compose.dev.yml down
-```
-
-PostgreSQL data stays in the `portfolio-db-dev` Docker volume. `down -v` also deletes that development database volume; never use it casually, and never use it in production.
-
-If `.env` is missing `ADMIN_PASSWORD_HASH`, Compose stops before starting containers and prints the hash-generation command. It never substitutes a default password.
-
-The API applies versioned additive migrations at startup and seeds project rows only when the collection is empty. Session tokens are opaque and only their HMAC hashes are stored. The collection update uses an ETag and returns `409` for stale edits. The database health check is read-only; credential rotation must be coordinated separately.
-
-The Next.js build scrubs its generated Server Action keys and preview signing/encryption keys from `.next` artifacts. It retains Next.js's generated `previewModeId` because Vercel uses it as the prerender bypass token and requires at least 32 characters. The web entrypoint creates fresh runtime keys before starting Next.js. If Server Actions are introduced or the web tier is scaled across replicas, set one shared `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` through the runtime secret store for all replicas.
-
-| Script                     | Purpose                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------ |
-| `npm run dev`              | Start the Next.js development server                                           |
-| `npm run api`              | Start the Express API (requires PostgreSQL and environment variables)          |
-| `npm start`                | Start the production Next.js server                                            |
-| `npm run build`            | Create an optimized Next.js production build                                   |
-| `npm test`                 | Run unit and static regression tests                                           |
-| `npm run test:integration` | Run the disposable integration/smoke stack                                     |
-| `npm run test:browser`     | Run the disposable browser security suite                                      |
-| `npm run test:smoke`       | Run smoke checks against a disposable production-mode stack                    |
-| `npm run verify`           | Run formatting, lint, type checks, duplicate/artifact checks, tests, and build |
-
-Set `PORT` in `.env` to change the published web port.
+## Features
+
+### Public portfolio
+
+- **Server-rendered shell** — `index.html` is delivered with the initial page response.
+- **Dual theme** — obsidian dark theme and a full light theme, persisted in `localStorage` and applied before first paint.
+- **Ambient audio** — generative Web Audio soundscape with pads, delay, and bell chimes; no audio files ship with the site.
+- **Animated background** — canvas particle field, CSS cyber grid, gradient orbs, and cursor spotlight.
+- **Interactive hero** — role typewriter, live Dhaka clock, terminal-style summary panes.
+- **Skills filters** — All Disciplines, Languages, Frontend, Backend & APIs, Databases, Tools & DevOps, AI / ML.
+- **Project filters** — All Projects, AI & Automation, Full-Stack Systems, Trading & Web.
+- **Dynamic project grid** — cards are hydrated from `GET /api/public-projects`; hidden projects are excluded and an empty state appears when nothing is published.
+- **Project modal** — 3D flip between overview and technical detail, touch rotation, scroll lock, Escape dismissal.
+- **Scroll experience** — progress beam, scroll-depth pill, active-section navigation, reveal-on-scroll animations.
+- **Mobile navigation** — slide-in drawer with outside-click and Escape dismissal.
+- **Feedback** — accessible `aria-live` toast region for interactions.
+- **SEO/social metadata** — metadata in `app/layout.js`, structured page markup, complete favicon set.
 
 ### Developer Mode
 
-The hidden Developer link in the footer opens `/developer`. The dashboard requires the Express server and the server-side environment variables above:
+- **Authentication** — email + password login with Argon2id verification and an HTTP-only session cookie.
+- **Create / edit** — six editable fields: Title, Logo, Description, Tech usage, Live link, and GitHub link.
+- **Metadata preservation** — editing keeps hidden card metadata and the existing project ID instead of creating a duplicate.
+- **Logo upload** — PNG, JPEG, WebP, or GIF up to 2 MB; validated by declared type and magic bytes.
+- **Hide / Show** — hides a project from the public portfolio while keeping it in Developer Mode. Hidden rows are faded, marked with a **Hidden** badge, and can be shown again later.
+- **Permanent delete** — requires a confirmation dialog and deletes the database row. There is no undo.
+- **Drag reorder** — move a project by its drag handle, or use the keyboard-accessible Move up / Move down buttons.
+- **Save order** — persists the complete order through `PUT /api/projects`.
+- **Conflict handling** — stale writes return `409`; the dashboard reloads the latest server state instead of overwriting it.
+- **Status feedback** — every action announces success, failure, or a conflict through the dashboard message area.
+
+### Platform
+
+- **Health checks** — `/api/health` and `/api/ready`; readiness verifies PostgreSQL and upload-directory writability.
+- **Migrations** — versioned, additive, transactional, and advisory-locked.
+- **Seeding** — `projects.json` is imported only when the `projects` table is empty.
+- **Audit log** — admin actions store request IDs, HMAC session references, actor, action, resource, and non-secret summaries.
+- **Structured logging** — JSON events with request IDs; secrets are never logged.
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- Docker Compose v2
+- Node.js 22 (for the password-hash helper; the runtime is containerized)
+- Git
+
+### 1. Create the local environment file
+
+```bash
+cp .env.example .env
+```
+
+`.env` is ignored by Git. Never commit it.
+
+### 2. Generate the admin password hash
+
+The helper reads the password from stdin and prints only the Argon2id hash:
+
+```bash
+read -s ADMIN_PASSWORD_INPUT
+printf '%s' "$ADMIN_PASSWORD_INPUT" | node scripts/hash-admin-password.mjs
+unset ADMIN_PASSWORD_INPUT
+```
+
+Paste the single-line output into `.env` inside single quotes, because Argon2id hashes contain `$`:
+
+```dotenv
+ADMIN_PASSWORD_HASH='$argon2id$...'
+```
+
+Set `ADMIN_EMAIL` to the login email. The password you typed is the login password. Never put the plaintext password in the repository.
+
+### 3. Configure the web origin
+
+The default development web port is `3000`:
+
+```dotenv
+PORT=3000
+TRUSTED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+```
+
+`TRUSTED_ORIGINS` must match the exact browser origin, including the port. If port 3000 is already in use, see [Troubleshooting](#troubleshooting).
+
+### 4. Validate the Compose configuration
+
+```bash
+docker compose -f docker-compose.dev.yml config -q
+```
+
+This validates interpolation without printing resolved secrets.
+
+### 5. Start the development stack
 
 ```bash
 docker compose -f docker-compose.dev.yml up --build
 ```
 
-Use a dedicated password for this portfolio; Google account passwords are never used. The dashboard uses an HTTP-only, secure-in-HTTPS opaque session cookie and CSRF protection. Existing projects are seeded into PostgreSQL on first startup, and later edits are persisted without rebuilding the frontend.
+Open the public site at `http://localhost:3000/` and Developer Mode at `http://localhost:3000/developer`.
 
-The project editor keeps the form focused on six fields: **Title**, **Logo**, **Description**, **Tech usage**, **Live link**, and **GitHub link**. A logo is uploaded over the authenticated `POST /api/uploads` endpoint, checked for an allowed image type, magic bytes, and the 2 MB limit, then stored under a random filename on the `portfolio-uploads` volume (`portfolio-uploads-dev` in development). The public portfolio displays the saved image through the same-origin `/api/uploads/...` route. Editing preserves card metadata that is not shown in the six-field form, retains the existing project ID instead of adding a duplicate, and stores the result in PostgreSQL. Saving a new or updated project refreshes the Projects section from `GET /api/public-projects`.
+The development profile uses:
 
-Each project row shows its position, an accessible drag handle, Edit, Move up, and Move down. Reorder by dragging the handle or, without a mouse, by using Move up/Move down. The controls never start a drag, the first and last boundary controls are disabled, and each reorder is announced through the dashboard status message. Choose **Save order** to persist the complete list; the order is written to PostgreSQL `sort_order` and the public portfolio uses the same order after the save. The save uses the existing authenticated `PUT /api/projects` endpoint with the current CSRF token and `If-Match` ETag. If another session changed the collection first, the save returns `409` and the dashboard loads the latest server order for review instead of silently overwriting it. Leaving with an unsaved order, including signing out, asks for confirmation.
+- `NODE_ENV=development`, `APP_ENV=development`
+- `HTTPS_TERMINATED=false`
+- `TRUST_PROXY_HOPS=0`
+- HTTP localhost origins
+- Separate `portfolio-db-dev` and `portfolio-uploads-dev` volumes
+- No host-published PostgreSQL port
+
+It still requires a valid `ADMIN_PASSWORD_HASH`; authentication is never disabled.
+
+### 6. Stop the stack
+
+```bash
+docker compose -f docker-compose.dev.yml down
+```
+
+PostgreSQL data and uploaded logos remain in the dev volumes. `docker compose -f docker-compose.dev.yml down -v` also deletes those volumes; use it only when you intentionally want a clean development database and upload store.
+
+### Optional: run without Docker
+
+Node 22 and a reachable PostgreSQL instance are required.
+
+```bash
+npm ci
+# Export PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD, ADMIN_EMAIL,
+# ADMIN_PASSWORD_HASH, SESSION_SECRET, TRUSTED_ORIGINS, and UPLOAD_DIR.
+npm run api
+```
+
+In a second terminal:
+
+```bash
+npm run dev
+```
+
+The Next.js development server uses `http://localhost:3000` by default, and the API uses port `4000` unless `PORT` or `API_PORT` changes it.
+
+---
+
+## Environment Variables
+
+| Variable                                      | Purpose                                                                  | Development default / notes                               |
+| --------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------- |
+| `NODE_ENV` / `APP_ENV`                        | Selects development, test, or production policy                          | `development` for the dev Compose file                    |
+| `PORT`                                        | Published web port; also the first API-port choice on Render             | `3000` for local web; Render injects it                   |
+| `API_PORT`                                    | API listener port when `PORT` is not set                                 | `4000` in Compose                                         |
+| `TRUSTED_ORIGINS`                             | Comma-separated exact browser origins allowed to call auth/mutation APIs | Must match the web origin, including port                 |
+| `TRUST_PROXY_HOPS`                            | Exact number of trusted reverse proxies                                  | `0` locally; `1` for a single managed proxy               |
+| `HTTPS_TERMINATED`                            | Enables secure cookies and HSTS when production mode is active           | `false` locally; `true` in production                     |
+| `ADMIN_EMAIL`                                 | Admin login email                                                        | Set a real mailbox for your deployment                    |
+| `ADMIN_PASSWORD_HASH`                         | Argon2id hash of the admin password                                      | Required; generate with `scripts/hash-admin-password.mjs` |
+| `SESSION_SECRET`                              | HMAC key for session and CSRF references                                 | Use a random base64url value in production                |
+| `POSTGRES_PASSWORD`                           | PostgreSQL password for Compose                                          | Required by production Compose                            |
+| `PGHOST` / `PGPORT` / `PGDATABASE` / `PGUSER` | Compose PostgreSQL connection parameters                                 | Set by Compose                                            |
+| `DATABASE_URL`                                | Managed PostgreSQL URL (Render/Neon)                                     | Optional in Compose; required for the Render topology     |
+| `UPLOAD_DIR`                                  | Absolute persistent directory for uploaded logos                         | `/app/uploads` in Compose; `/var/data/uploads` on Render  |
+| `API_INTERNAL_URL`                            | Server-only API origin used by the Next.js rewrite                       | `http://api:4000` in Compose; Render origin on Vercel     |
+| `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`          | Shared key when Server Actions are introduced or web is scaled           | Optional for a single instance                            |
+| `RENDER`                                      | Set automatically by Render; enables managed-deployment requirements     | Do not set manually locally                               |
+| `VERCEL`                                      | Set automatically by Vercel; enables production rewrite validation       | Do not set manually locally                               |
+
+Production requires `NODE_ENV=production` and `APP_ENV=production` to agree, `HTTPS_TERMINATED=true`, HTTPS trusted origins, a valid admin email, a strong Argon2id hash, a strong session secret, a strong database credential, an absolute `UPLOAD_DIR`, and a bounded `TRUST_PROXY_HOPS`.
+
+For managed Neon URLs, use the **direct** endpoint with `sslmode=require`. Pooled `-pooler` hosts are rejected because startup migrations use a session-level advisory lock.
+
+---
+
+## Developer Mode
+
+Open `/developer` after the web and API services are healthy.
+
+### Signing in
+
+1. Enter the `ADMIN_EMAIL` value from `.env`.
+2. Enter the password whose Argon2id hash is stored in `ADMIN_PASSWORD_HASH`.
+3. Successful login creates an opaque `dev_session` cookie and returns a CSRF token for subsequent mutations.
+
+Sessions are `HttpOnly`, `SameSite=Strict`, scoped to `/`, and `Secure` in production. Idle sessions expire after 30 minutes; absolute sessions expire after 8 hours.
+
+### Managing projects
+
+The editor intentionally exposes six fields:
+
+- **Title**
+- **Logo**
+- **Description**
+- **Tech usage**
+- **Live link**
+- **GitHub link**
+
+Other stored metadata (subtitle, categories, tags, display URL, status, image alt text, and the `hidden` flag) is preserved when a project is edited.
+
+Each project row provides:
+
+| Action        | Behavior                                                                                           |
+| ------------- | -------------------------------------------------------------------------------------------------- |
+| **Edit**      | Loads the project into the form; saving updates the existing project instead of adding a duplicate |
+| **Hide**      | Hides the project from `/api/public-projects`; it stays in Developer Mode and can be shown again   |
+| **Show**      | Restores a hidden project to the public portfolio                                                  |
+| **Move up**   | Moves the project one position earlier and marks the order dirty                                   |
+| **Move down** | Moves the project one position later and marks the order dirty                                     |
+| **Drag**      | Reorders by dragging the handle; keyboard users can use Move up / Move down                        |
+| **Delete**    | Asks for confirmation, then permanently deletes the database row                                   |
+
+Hidden projects are styled with a faded row, dashed border, and a **Hidden** badge. Hiding is reversible. Deleting is permanent and is handled by a separate API operation.
+
+### Saving order
+
+Use **Save order** to persist the complete list. The dashboard sends the array to `PUT /api/projects` with the current CSRF token and `If-Match` ETag. The API validates every project, writes `sort_order` from the array index, bumps `project_collection.version`, and commits the change in one transaction.
+
+If another session changed the collection first, the API returns `409`. The dashboard then loads the latest server state for review instead of silently overwriting it.
+
+### Logo uploads
+
+Logos are uploaded over `POST /api/uploads` with the session cookie and CSRF token. The API:
+
+- accepts only PNG, JPEG, WebP, and GIF;
+- checks the declared content type against magic bytes;
+- rejects empty files and files over 2 MB;
+- stores a random 128-bit filename in `UPLOAD_DIR`;
+- serves the result from `/api/uploads/<32-hex>.<ext>` with an immutable cache policy.
+
+SVG, HTML, remote image URLs, and path traversal attempts are rejected.
+
+---
+
+## API Reference
+
+All mutating routes require a trusted `Origin`, a live admin session, and `X-CSRF-Token`. Project mutations also require `If-Match` with the current collection ETag.
+
+| Method   | Path                   | Auth           | Description                                                                  |
+| -------- | ---------------------- | -------------- | ---------------------------------------------------------------------------- |
+| `GET`    | `/api/health`          | Public         | Liveness check; returns `{ "ok": true }`                                     |
+| `GET`    | `/api/ready`           | Public         | Readiness; checks PostgreSQL and upload-directory writability                |
+| `POST`   | `/api/login`           | Public         | Email/password login; sets the session cookie and returns a CSRF token       |
+| `POST`   | `/api/logout`          | Session + CSRF | Revokes the current session and clears the cookie                            |
+| `POST`   | `/api/uploads`         | Session + CSRF | Raw image upload; returns `{ ok, path, url }`                                |
+| `GET`    | `/api/uploads/:file`   | Public         | Serves an uploaded logo with immutable caching                               |
+| `GET`    | `/api/public-projects` | Public         | Returns visible projects ordered by `sort_order,id`; excludes hidden records |
+| `GET`    | `/api/projects`        | Admin session  | Returns all projects plus `ETag` and `X-CSRF-Token`                          |
+| `PUT`    | `/api/projects`        | Session + CSRF | Replaces the complete collection and saved order; requires `If-Match`        |
+| `PATCH`  | `/api/projects/:id`    | Session + CSRF | Sets `{ "hidden": true }` or `{ "hidden": false }`; requires `If-Match`      |
+| `DELETE` | `/api/projects/:id`    | Session + CSRF | Permanently deletes one project; requires `If-Match`                         |
+
+### Project record
+
+```json
+{
+  "id": "project-id",
+  "title": "Project title",
+  "subtitle": "Project",
+  "categories": "",
+  "tags": ["React", "PostgreSQL"],
+  "live": "https://example.com/",
+  "github": "https://github.com/example/project",
+  "image": "api/uploads/0123456789abcdef0123456789abcdef.png",
+  "imageAlt": "Project title",
+  "url": "example.com",
+  "status": "Live",
+  "description": "A project description.",
+  "hidden": false
+}
+```
+
+Validation rules include:
+
+- IDs use `A-Za-z0-9_-`, up to 80 characters.
+- The collection is capped at 100 projects.
+- Titles are up to 180 characters; descriptions up to 5,000.
+- Tags are limited to 30 items of 50 characters each.
+- `live` and `github` must be HTTP(S) URLs.
+- Images must be repository assets or hashed upload paths.
+- `hidden` must be a boolean when present; it defaults to `false`.
+
+### Common status codes
+
+| Status | Meaning                                                     |
+| ------ | ----------------------------------------------------------- |
+| `200`  | Success                                                     |
+| `201`  | Upload created                                              |
+| `400`  | Invalid request body, project data, or project ID           |
+| `401`  | Missing, expired, or revoked session                        |
+| `403`  | Untrusted origin or CSRF verification failure               |
+| `404`  | Project or uploaded file not found                          |
+| `409`  | Stale `If-Match`; reload the latest collection              |
+| `413`  | Request or upload is too large                              |
+| `415`  | Unsupported or mismatched image type                        |
+| `428`  | Missing `If-Match`; refresh before saving                   |
+| `429`  | Too many login attempts                                     |
+| `503`  | Database, configuration, or service temporarily unavailable |
+
+---
+
+## Database
+
+PostgreSQL stores:
+
+| Table                | Purpose                                                                   |
+| -------------------- | ------------------------------------------------------------------------- |
+| `projects`           | Project rows with `id`, `sort_order`, and validated JSONB `data`          |
+| `project_collection` | Single-row collection version used for ETag concurrency                   |
+| `admin_sessions`     | HMAC session references, CSRF hashes, timestamps, and revocation state    |
+| `login_attempts`     | Per-IP and per-account failure counters and temporary blocks              |
+| `admin_audit`        | Security-relevant admin actions with request IDs and non-secret summaries |
+| `schema_migrations`  | Applied migration versions                                                |
+
+Migrations live in `migrations/` and are applied automatically at API startup. They are transactional, additive, and guarded by a session-level PostgreSQL advisory lock. There is no destructive down migration; roll back application code and leave the additive schema in place.
+
+`projects.json` is used only when the `projects` table is empty. After the first startup, edit projects through Developer Mode rather than editing the seed file.
 
 ---
 
 ## Security
 
-The detailed policy, header ownership, migration/rollback procedure, rotation steps, and remaining risks are in [`docs/security.md`](docs/security.md).
+The full policy, header ownership, migration/rollback guidance, and remaining risks are documented in [`docs/security.md`](docs/security.md).
 
 Key controls:
 
-- Production mode is fail-closed and cannot be downgraded by `APP_ENV`. Production requires HTTPS termination, HTTPS-only trusted origins, a strong Argon2id hash, strong session and database secrets, and a bounded `TRUST_PROXY_HOPS`.
-- Page CSP is nonce-based with `strict-dynamic`; `script-src` never allows `unsafe-inline`. Page, static, and API headers have one owner each to avoid conflicting policies.
-- Session cookies are `HttpOnly`, `SameSite=Strict`, and `Secure` in production. Only HMAC session references are stored. CSRF tokens, Origin checks, ETag concurrency, login rate limiting, and audit records protect mutations.
-- Repository HTML goes through the documented trusted-file boundary; project and admin data enter the DOM through `textContent` and validated URLs.
-- Migrations are transactional, advisory-locked, additive, and idempotent. There is no destructive down migration; roll back application code and leave the additive schema.
-- Credential rotation: treat every former `.env` value as exposed, update the database role and deployment secret store together, restart API instances, and verify a fresh admin login. Changing `SESSION_SECRET` invalidates existing sessions.
+- **Fail-closed production policy** — production mode cannot be downgraded by `APP_ENV`; missing or unsafe settings stop the API before it listens.
+- **Authentication** — Argon2id password hashes; timing-safe email and CSRF comparisons; generic login errors.
+- **Sessions** — opaque 32-byte tokens; only HMAC references are stored; `HttpOnly`, `SameSite=Strict`, `Secure` in production; 30-minute idle and 8-hour absolute limits.
+- **CSRF and origins** — every mutation requires a trusted exact `Origin` and `X-CSRF-Token`; wildcard and localhost production origins are rejected.
+- **Concurrency** — project writes require `If-Match`; stale writes return `409` and do not mutate data.
+- **Rate limiting** — repeated login failures are tracked per IP and account and blocked for up to 15 minutes.
+- **Audit log** — project saves, hide/show, delete, and uploads create audit records with no raw tokens or secrets.
+- **Page CSP** — nonce-based `script-src` with `strict-dynamic`; no inline scripts. The API uses a restrictive `default-src 'none'` policy.
+- **Trusted HTML boundary** — repository HTML is stripped of scripts and inline handlers before rendering; database/admin content enters the DOM through `textContent` and validated URLs.
+- **Upload safety** — image type is checked against magic bytes; files are stored under random names; directory traversal and unknown files return `404`.
+- **Migrations** — advisory-locked and transactional; failed migrations leave no partial schema record.
+- **Logging** — JSON events include request IDs and non-secret metadata only.
 
-Secret scanning runs in CI with Gitleaks. This checkout also uses `.githooks/pre-commit`; install Gitleaks locally for the hook, and configure the checkout hook path with `git config core.hooksPath .githooks` (already configured in this workspace).
+CI additionally runs Gitleaks for secret scanning.
 
 ---
 
 ## Testing
 
+Install dependencies and browser binaries first:
+
 ```bash
 npm ci
-npm run format:check
-npm run lint
-npm run typecheck
-npm test
-npm run build
-npm run audit
-npm run check:duplicates
-npm run scan:artifacts
-npm run test:integration
-npm run test:browser
-npm run test:smoke
-npm run check:compose
-npm run test:dev
+npx playwright install chromium
 ```
 
-`check:compose` validates both Compose files with generated test-only values. It checks required production variables, insecure HTTPS/origin settings, environment downgrade rejection, distinct volume names, and development localhost defaults without printing secrets. `test:dev` starts the real `docker-compose.dev.yml` profile with a disposable tmpfs database, generated test-only credentials, and a unique project name; it verifies `/`, `/developer`, `/api/public-projects`, login cookie flags, CSRF, logout revocation, readiness, logs, and graceful shutdown.
+### Commands
 
-The integration, browser, smoke, and dev commands create disposable Docker Compose projects with generated test-only credentials. They do not touch production volumes. Integration and smoke exercise the production configuration over HTTP with an explicit HTTPS test origin; browser and dev checks use explicit development configuration so HTTP assets load without `upgrade-insecure-requests`.
+| Command                    | What it runs                                                               |
+| -------------------------- | -------------------------------------------------------------------------- |
+| `npm run format:check`     | Prettier check                                                             |
+| `npm run lint`             | ESLint with zero warnings                                                  |
+| `npm run typecheck`        | `node --check` across server, library, script, and test entrypoints        |
+| `npm run check:duplicates` | Verifies source/public JavaScript and CSS copies are identical             |
+| `npm test`                 | Unit and static regression tests                                           |
+| `npm run build`            | Optimized Next.js production build and build-artifact scrubbing            |
+| `npm run scan:artifacts`   | Checks generated artifacts for unexpected material                         |
+| `npm run check:compose`    | Validates development, test, and production Compose configuration          |
+| `npm run test:integration` | Disposable production-mode integration stack over HTTP                     |
+| `npm run test:browser`     | Disposable development stack plus Playwright browser security suite        |
+| `npm run test:smoke`       | Disposable production-mode smoke checks                                    |
+| `npm run test:dev`         | Real development Compose profile with a disposable tmpfs database          |
+| `npm run audit`            | High-severity npm audit                                                    |
+| `npm run verify`           | Format, lint, typecheck, duplicate check, unit tests, build, artifact scan |
 
-The integration suite checks routes, headers, CSP, authentication, session expiry, CSRF/Origin rejection, ETag conflicts, audit records, ordering persistence and rollback, logo upload authentication/type/magic-byte/size checks, upload serving and caching, rate limiting, secret-free logs, readiness failure, and graceful shutdown. The browser suite checks CSP violations, trusted-script execution, modal behaviour with malicious project text, admin CSRF/stale-write/revocation/logout behaviour, the six-field project editor, logo upload and public display, edit-without-duplication, validation messages, drag and keyboard ordering, public order persistence, mobile layout, and absence of test secrets in the DOM, storage, and loaded scripts.
+The integration, browser, smoke, and dev test commands create disposable Docker Compose projects with generated test credentials and random ports. They do not touch production or development volumes.
+
+Coverage includes:
+
+- routes, headers, CSP, authentication, session expiry, CSRF/Origin rejection, rate limiting, and audit records;
+- ETag conflicts and stale-write protection;
+- project ordering persistence and rollback;
+- hide/show visibility filtering and permanent delete behaviour;
+- logo upload authentication, type/magic-byte/size checks, serving, and caching;
+- the six-field editor, edit-without-duplication, validation messages, drag/keyboard ordering, public order, mobile layout;
+- secret-free logs, readiness failures, graceful shutdown, and absence of secrets in the DOM, storage, and loaded scripts.
+
+GitHub Actions runs the same checks plus Gitleaks, Playwright, and disposable stack tests.
 
 ---
 
 ## Deployment
 
-Two topologies are supported:
+Two supported topologies:
 
-1. **Managed (recommended for this repository):** Vercel for the Next.js frontend (including `/developer`), Render for the Express API Web Service, and Neon for PostgreSQL.
-2. **Self-hosted:** Docker Compose on a host with persistent PostgreSQL storage.
+1. **Managed:** Vercel for Next.js, Render for the Express API, Neon for PostgreSQL.
+2. **Self-hosted:** Docker Compose with persistent PostgreSQL and upload volumes.
 
-The browser always calls relative `/api/...` paths. Vercel rewrites those paths server-side to the Render API using `API_INTERNAL_URL`; the API origin is never placed in the browser bundle.
+The browser always uses relative `/api/...` paths. The API origin stays server-side.
 
-### Managed deployment: Render + Neon + Vercel
+### Managed deployment: Vercel + Render + Neon
 
 #### 1. Create the Neon database
 
 1. Create a Neon project and database.
-2. Open **Connect**, turn **connection pooling off**, and copy the **direct** connection string. The migration runner uses a session-level PostgreSQL advisory lock, which transaction pooling cannot guarantee.
-3. Ensure the string includes `sslmode=require` (or `verify-full`). The production validator rejects a `-pooler` hostname and a URL without TLS.
-4. Store the value only as the Render secret `DATABASE_URL`. Never commit it or paste it into logs, tickets, or this README.
+2. Turn connection pooling **off** when copying the connection string.
+3. Use the **direct** Neon endpoint, not a pooled `-pooler` host.
+4. Include `sslmode=require` in the connection string.
+5. Store it only as the Render `DATABASE_URL` secret.
 
-The API validates the URL shape at startup and fails with a generic `configuration_error`; it never logs the connection string or password.
+The API validates the URL shape without logging the URL or password.
 
 #### 2. Create the Render API Web Service
 
-| Setting            | Value                                                     |
-| ------------------ | --------------------------------------------------------- |
-| Environment        | Node                                                      |
-| Build command      | `npm ci --omit=dev`                                       |
-| Start command      | `npm run api`                                             |
-| Health check path  | `/api/ready`                                              |
-| Persistent disk    | Mount at `/var/data/uploads` and set `UPLOAD_DIR` to match |
+| Setting           | Value                                                      |
+| ----------------- | ---------------------------------------------------------- |
+| Runtime           | Node                                                       |
+| Build command     | `npm ci --omit=dev`                                        |
+| Start command     | `npm run api`                                              |
+| Health check path | `/api/ready`                                               |
+| Persistent disk   | Mount at `/var/data/uploads` and set `UPLOAD_DIR` to match |
 
-Render injects `PORT`. The API honors `PORT` first, then `API_PORT`, then `4000`, and always binds `0.0.0.0`. Do not hardcode a Render port.
+Render injects `PORT`. The API prefers `PORT`, then `API_PORT`, then `4000`, and binds to `0.0.0.0`.
 
-Set these environment variables on the Render service (names only; supply real values through Render secrets):
+Set these Render environment variables with real secrets:
 
 ```dotenv
 NODE_ENV=production
@@ -397,23 +590,23 @@ SESSION_SECRET=<real random base64url secret>
 UPLOAD_DIR=/var/data/uploads
 ```
 
-`TRUST_PROXY_HOPS` must match the exact proxy chain in front of the API. Start with `1` for a single Render Web Service, then verify with request logs and headers; do not guess. Trusted origins must be exact HTTPS origins. Do not add wildcards or arbitrary `*.vercel.app` origins.
+`TRUST_PROXY_HOPS` must match the exact proxy chain in front of the API. Start with `1` for a single Render Web Service and verify with request logs; do not guess.
 
 #### 3. Configure Vercel
 
 1. Import the repository as a Next.js project.
-2. Set `API_INTERNAL_URL` to the Render service origin, for example `https://your-render-service.onrender.com`. It is server-side only. A trailing slash is accepted and normalized. Do not create `NEXT_PUBLIC_API_URL`.
+2. Set `API_INTERNAL_URL` to the Render API origin, for example `https://your-render-service.onrender.com`.
 3. Set `HTTPS_TERMINATED=true`.
-4. Redeploy after any environment-variable change. Next.js resolves the rewrite destination when the deployment starts, so an existing deployment does not pick up new values automatically.
-5. The production developer dashboard is `https://your-vercel-app.vercel.app/developer`. Replace the example host with your real Vercel production origin.
+4. Do not create a browser-exposed API URL variable; the rewrite uses the server-only value.
+5. Redeploy after changing environment variables, because the rewrite destination is resolved when the deployment starts.
 
-Vercel preview deployments use different origins. The default configuration accepts only the exact production origin, so admin login from a preview URL is rejected. If preview login is required, create a separate preview backend/configuration with its own `TRUSTED_ORIGINS` and `API_INTERNAL_URL`; never widen the production origin to a wildcard.
+Vercel preview deployments use different origins. The production configuration accepts only exact HTTPS origins, so admin login from a preview URL is rejected unless you configure a separate preview backend and trusted origin. Do not widen production to a wildcard.
 
 #### 4. Upload persistence
 
-Render's ordinary filesystem is ephemeral and is lost on deploys and restarts. Attach a Render persistent disk at the exact upload directory and set `UPLOAD_DIR` to that absolute path. Creating the directory alone is not persistence. `/api/ready` returns `503` when the upload directory is missing or not writable, so a health check failure after deployment usually means the disk is not mounted.
+Render's filesystem is ephemeral. Attach a Render persistent disk at the exact upload directory and point `UPLOAD_DIR` at it. Creating the directory alone is not persistence. `/api/ready` returns `503` when the upload directory is missing or not writable.
 
-Do not delete the disk or the database while rotating credentials or redeploying. Back up Neon before schema changes.
+Do not delete the Render disk or Neon database while rotating credentials or redeploying. Back up Neon before schema changes.
 
 #### 5. Post-deployment verification
 
@@ -424,15 +617,20 @@ curl -fsS https://your-vercel-app.vercel.app/api/public-projects
 curl -fsS https://your-vercel-app.vercel.app/
 ```
 
-In a browser, open the Vercel production URL and `/developer`, sign in with the configured admin account, confirm the session cookie is `Secure`, `HttpOnly`, and `SameSite=Strict`, upload a logo, redeploy the Render service, and confirm the logo still loads from `/api/uploads/...`.
+In a browser, open the Vercel URL and `/developer`, sign in, confirm the session cookie is `Secure`, `HttpOnly`, and `SameSite=Strict`, upload a logo, redeploy the Render service, and confirm the logo still loads.
 
 ### Self-hosted Docker Compose
 
-Deploy with Docker Compose on a host that can run containers and persistent PostgreSQL storage. Use `docker-compose.yml`, never `docker-compose.dev.yml`. The production file publishes only the web port; the API and database stay on the internal network.
+Use the production file, never the development file:
 
-### Required production configuration
+```bash
+docker compose config -q
+docker compose up --build -d
+```
 
-Set every value through the hosting platform or secret manager, not a committed file:
+The production profile publishes only the web port. The API and PostgreSQL stay on the internal network.
+
+Required production values (supply real secrets through the host environment or a secret manager):
 
 ```dotenv
 NODE_ENV=production
@@ -447,16 +645,7 @@ TRUST_PROXY_HOPS=1
 UPLOAD_DIR=/app/uploads
 ```
 
-Missing values fail before containers start. `HTTPS_TERMINATED=false`, an HTTP or localhost `TRUSTED_ORIGINS`, a weak hash/secret/password, or contradictory `NODE_ENV`/`APP_ENV` values fail the production configuration check. `NODE_ENV=production` cannot be downgraded by `APP_ENV=development`.
-
-### Validate and start
-
-`docker compose config -q` validates interpolation without printing resolved secrets:
-
-```bash
-docker compose config -q
-docker compose up --build -d
-```
+Missing values fail before containers start. Unsafe HTTPS settings, localhost production origins, weak hashes/secrets/passwords, and contradictory `NODE_ENV`/`APP_ENV` values also fail.
 
 ### Health and logs
 
@@ -467,41 +656,112 @@ curl -fsS https://your-real-domain.example/api/health
 curl -fsS https://your-real-domain.example/api/ready
 ```
 
-`db`, `api`, and `web` must all report healthy. `/api/health` is a liveness check; `/api/ready` also verifies PostgreSQL connectivity and that the upload directory is writable. The directory check catches a missing or read-only mount, but it cannot prove the storage survives redeploys — only a named volume or persistent disk does that.
+`db`, `api`, and `web` should all report healthy. `/api/health` is liveness; `/api/ready` also checks PostgreSQL connectivity and upload-directory writability. A writability check catches a missing or read-only mount, but only a named volume or persistent disk proves the data survives redeploys.
 
 ### TLS, DNS, and proxy requirements
 
-Terminate TLS at a trusted proxy, point DNS at it, and have it overwrite `X-Forwarded-*` headers, including `X-Forwarded-Proto: https`. Set `TRUST_PROXY_HOPS` to the exact number of trusted proxies in front of `web`; do not guess. HSTS is emitted only when `NODE_ENV=production` and `HTTPS_TERMINATED=true`. Do not publish the API or database ports.
+Terminate TLS at a trusted proxy, point DNS at it, and have it overwrite `X-Forwarded-*` headers, including `X-Forwarded-Proto: https`. Set `TRUST_PROXY_HOPS` to the exact number of trusted proxies in front of the web/API tier. HSTS is emitted only in production with `HTTPS_TERMINATED=true`. Do not publish the API or database ports.
 
-For multiple web replicas or Server Actions, set one shared `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` for every replica. A single instance may let the entrypoint generate a runtime key.
+### Secret rotation and backup
 
-### Secret rotation
+Treat every value ever present in a local `.env`, shell history, or old deployment as exposed. Generate new database, session, admin, and action-key values, update the database role and secret store together, restart the API, and verify a fresh admin login. Changing `SESSION_SECRET` invalidates existing sessions.
 
-Treat every value ever present in a local `.env`, shell history, or old deployment as exposed. Generate new database, session, admin, and action-key values with the commands in [`docs/security.md`](docs/security.md), update the database role and secret store together, restart the API, and verify a fresh admin login. Changing `SESSION_SECRET` invalidates existing sessions. Never paste old or new values into tickets, logs, or this repository.
+Take a verified PostgreSQL backup before upgrades. Restore only during a maintenance window after confirming the target volume.
 
-### Backup, restore, and shutdown
+### Shutdown
 
-Take a verified PostgreSQL backup before upgrades. Restore only into a maintenance window after confirming the target volume. Stop the stack safely with:
+Development:
+
+```bash
+docker compose -f docker-compose.dev.yml down
+```
+
+Production:
 
 ```bash
 docker compose down
 ```
 
-Never use `docker compose down -v` in production; it deletes the PostgreSQL volume. Static-only hosting does not run the Express API or database.
+Never run `docker compose down -v` in production; it deletes the PostgreSQL volume. `down -v` is appropriate only for disposable development or test environments when you intentionally want to erase data.
 
 ---
 
-## Customization Guide
+## Customization
 
-**Content** — all copy lives directly in `index.html` as plain text inside each `<section>`. Sections are anchored as `#home`, `#about`, `#skills`, `#experience`, `#projects`, `#education`, `#contact`.
+### Content
 
-**Colors, fonts, spacing** — edit the `:root` tokens at the top of `css/style.css`, then mirror any change into the `:root[data-theme="light"]` override block.
+All public copy lives in `index.html` inside the section markup. Anchors are:
 
-**Photo and résumé** — replace `assets/profile.jpg` and `assets/resume.pdf` in place, or update the `src`/`href` in `index.html`. If the image fails to load, a built-in fallback handler substitutes a monogram (section 14 of `js/script.js`).
+`#home`, `#about`, `#skills`, `#experience`, `#projects`, `#education`, `#contact`.
 
-**Projects** — use the hidden Developer Mode link in the portfolio footer, sign in, and manage the six project fields (Title, Logo, Description, Tech usage, Live link, and GitHub link) from the dashboard. Logos are stored on the upload volume and served from `/api/uploads/...`. Drag a project by its handle or use Move up/Move down, then choose **Save order**; the saved order is stored in PostgreSQL and shown on the public portfolio. Updates are stored in PostgreSQL.
+The page is rendered by `app/page.js` through the trusted HTML boundary. Keep executable content out of `index.html`; client behavior belongs in `js/script.js` or `js/projects.js`.
 
-**Audio tuning** — adjust master volume at `js/script.js:145`; voice balance at `js/script.js:71`; chime density in `ambientStep()`.
+### Theme and styling
+
+Design tokens live at the top of `css/style.css` in `:root` and `:root[data-theme="light"]`. After editing the source stylesheet, copy it to `public/css/style.css` or run the duplicate check to confirm parity.
+
+```css
+:root {
+  --bg: #030712;
+  --surface: #0b132b;
+  --text: #f8fafc;
+  --accent: #3b82f6;
+  --accent-cyan: #00f0ff;
+  --accent-gradient: linear-gradient(
+    135deg,
+    #00f0ff 0%,
+    #3b82f6 45%,
+    #8b5cf6 100%
+  );
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+  --head: 'Sora', sans-serif;
+  --body: 'Inter', sans-serif;
+}
+```
+
+### Projects
+
+Use Developer Mode to add, edit, hide, show, delete, and reorder projects. The public portfolio refreshes from `/api/public-projects`; hidden projects are excluded server-side.
+
+`projects.json` is only a first-run seed. Editing it after the database has projects will not change the live site unless the project table is intentionally reset.
+
+### Images and résumé
+
+Replace `assets/profile.jpg`, `assets/resume.pdf`, or the logo files in `assets/logos/` in place, and keep the corresponding `public/assets/` copies current. Project logos uploaded through Developer Mode are stored in the upload volume instead.
+
+### Audio
+
+The ambient engine is section 2 of `js/script.js`. Adjust master volume, pad levels, chime timing, and filter/delay settings there. No audio assets are required.
+
+### Metadata
+
+Page metadata and fonts are configured in `app/layout.js`. The lightweight project descriptor is `metadata.json`.
+
+---
+
+## Accessibility
+
+- Skip-to-content link as the first focusable element.
+- Semantic landmarks and a logical heading hierarchy.
+- Accessible names and expanded state on navigation controls.
+- Visible `:focus-visible` rings.
+- `aria-live="polite"` toast announcements.
+- Decorative canvas, grid, orbs, and cursor glow are `aria-hidden`.
+- Full `prefers-reduced-motion` support; animations collapse and card transforms are disabled.
+- Developer Mode controls include labels for Edit, Hide/Show, Move, Delete, and drag actions.
+- Color tokens are chosen for contrast in both dark and light themes.
+
+---
+
+## Performance
+
+- Server-rendered initial markup; dynamic project cards hydrate from a small JSON endpoint.
+- Production Next.js build with compression and route-specific JavaScript.
+- Fonts use `preconnect` and `display=swap`.
+- Animations use compositor-friendly `transform` and `opacity`.
+- Scroll effects use `IntersectionObserver` rather than scroll-event handlers.
+- Canvas and audio work is capped to keep long sessions stable.
+- Uploaded logos are served with immutable caching.
 
 ---
 
@@ -518,42 +778,92 @@ The layout is responsive from 320px upward, with a dedicated mobile navigation d
 
 ---
 
-## Accessibility
+## Troubleshooting
 
-- Skip-to-content link as the first focusable element
-- Semantic landmarks and a logical heading hierarchy
-- `aria-label` and `aria-expanded` on interactive controls, with state exposed through accessible names
-- Visible `:focus-visible` focus rings across the UI
-- Toast region is `aria-live="polite"`, so announcements never interrupt
-- Decorative layers (canvas, grid, orbs, cursor glow) are `aria-hidden="true"`
-- Full `prefers-reduced-motion` support — animations and transitions collapse to ~0ms, card transforms are disabled, and the ambient canvas is removed from the render tree entirely
-- Color tokens are checked for contrast in both themes
+### `http://localhost:3000/` shows the wrong app or a JSON `NOT_FOUND`
 
----
+Another process is already listening on port 3000. Check:
 
-## Performance
+```bash
+lsof -nP -iTCP:3000 -sTCP:LISTEN
+```
 
-- **Server-rendered content** — portfolio markup is delivered with the initial page response
-- Production Next.js build with compressed responses and small route-specific JavaScript
-- Fonts loaded with `preconnect` + `display=swap`
-- Animations use `transform` and `opacity` (compositor-friendly), avoiding layout thrash
-- Scroll and reveal effects use IntersectionObserver rather than scroll-event handlers
-- Audio nodes are explicitly disconnected after use, so long sessions stay stable
+Choose a free port and update both values in `.env`:
+
+```dotenv
+PORT=3001
+TRUSTED_ORIGINS=http://localhost:3001,http://127.0.0.1:3001
+```
+
+Then restart the stack:
+
+```bash
+docker compose -f docker-compose.dev.yml up -d
+```
+
+Open `http://localhost:3001/`. The trusted origin must match the port exactly.
+
+### Compose stops because `ADMIN_PASSWORD_HASH` is missing
+
+Generate a hash and place it in `.env` with single quotes:
+
+```bash
+read -s ADMIN_PASSWORD_INPUT
+printf '%s' "$ADMIN_PASSWORD_INPUT" | node scripts/hash-admin-password.mjs
+unset ADMIN_PASSWORD_INPUT
+```
+
+```dotenv
+ADMIN_PASSWORD_HASH='$argon2id$...'
+```
+
+### Login succeeds but mutations return `403`
+
+`TRUSTED_ORIGINS` does not match the browser origin. It must include the exact scheme, host, and port, for example `http://localhost:3001`. Restart the API after changing it.
+
+### Project saves return `409` or `428`
+
+- `409` means the collection changed in another session. Reload the dashboard and review the latest state.
+- `428` means `If-Match` was missing. Refresh the project list before saving.
+
+### Uploaded logos disappear after a deploy
+
+The upload path is not persistent. In Compose, verify the `portfolio-uploads` / `portfolio-uploads-dev` volume is mounted at `UPLOAD_DIR`. On Render, attach a persistent disk and set `UPLOAD_DIR` to its mount path.
+
+### Vercel shows API `404` responses
+
+Set the server-only `API_INTERNAL_URL` to the Render API origin, redeploy Vercel, and confirm the rewrite is active. The browser should still call relative `/api/...` paths.
+
+### Browser tests cannot find Chromium
+
+```bash
+npx playwright install chromium
+```
+
+### Production startup exits with `configuration_error`
+
+Check the reason codes in the private platform log. Common causes are non-production `NODE_ENV`/`APP_ENV`, `HTTPS_TERMINATED` not set to `true`, a localhost `TRUSTED_ORIGINS`, an invalid admin email, a weak hash/secret/password, a missing absolute `UPLOAD_DIR`, a pooled Neon URL, or a missing `sslmode=require`.
 
 ---
 
 ## Known Limitations
 
-- **Audio autoplay depends on browser policy.** The site attempts playback on load and starts on the first trusted interaction when the browser blocks autoplay.
-- **UI sound effects bypass the music master gain.** They connect directly to `audioCtx.destination`, so music volume changes do not affect click/flip/modal sounds.
+- **Audio autoplay depends on browser policy.** The soundscape starts on the first trusted interaction when autoplay is blocked.
+- **UI sound effects bypass the music master gain.** Clicks and modal sounds connect directly to the audio destination.
 - **Theme preference only.** Audio state and filter selections reset on reload.
-- **Static-only hosting is unsupported for the dashboard.** Run the Docker Compose stack to provide the API and persistent database.
+- **Delete is permanent.** Use Hide when you want to remove a project from the public site but keep it available in Developer Mode.
+- **Single admin account.** There are no roles, invitations, or password-reset emails; the admin email and password hash are environment-managed.
+- **No pagination.** The collection is capped at 100 projects.
+- **Uploads are not resized server-side.** Logos must be 2 MB or smaller and use PNG, JPEG, WebP, or GIF.
+- **Static-only hosting cannot run Developer Mode.** The dashboard requires the Express API and PostgreSQL.
+- **No database read replica.** The API uses a single PostgreSQL connection pool.
 
 ---
 
 ## Author
 
 **Hafijur Rahman Bhuiyan** — Software Engineer & Full-Stack Developer
+
 React · TypeScript · Node.js · Django · PostgreSQL · AI/ML
 
 - GitHub: [github.com/HafijurRahmanBhuiyan](https://github.com/HafijurRahmanBhuiyan)

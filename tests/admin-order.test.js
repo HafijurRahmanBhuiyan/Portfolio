@@ -151,3 +151,13 @@ test('first and last move controls are disabled at the boundaries', () => {
     /down\.disabled = saving \|\| i === rows\.length - 1/,
   );
 });
+
+test('dashboard exposes separate hide and permanent delete controls', () => {
+  assert.match(adminSource, /hide-project/);
+  assert.match(adminSource, /delete-project/);
+  assert.match(adminSource, /Permanently delete/);
+  assert.match(adminSource, /method: 'PATCH'/);
+  assert.match(adminSource, /method: 'DELETE'/);
+  assert.match(adminSource, /is-hidden/);
+  assert.match(adminSource, /hidden-badge/);
+});

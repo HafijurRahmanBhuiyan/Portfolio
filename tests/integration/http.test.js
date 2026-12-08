@@ -121,6 +121,29 @@ function putProjects(cookie, csrf, etag, body, requestOrigin = origin) {
   });
 }
 
+function projectItemRequest(
+  cookie,
+  csrf,
+  etag,
+  id,
+  method,
+  body,
+  requestOrigin = origin,
+) {
+  const headers = {
+    Cookie: cookie,
+    Origin: requestOrigin,
+    'Content-Type': 'application/json',
+  };
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+  if (etag) headers['If-Match'] = etag;
+  return fetch(endpoint(`/api/projects/${encodeURIComponent(id)}`), {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
 function uploadImage(
   cookie,
   csrf,
@@ -658,6 +681,117 @@ test(
         );
         assert.equal(restored.status, 200);
         assert.notEqual(restored.headers.get('etag'), updatedTag);
+      },
+    );
+
+    await t.test(
+      'hiding a project persists in admin data but removes it from the public API',
+      async () => {
+        const session = await authenticatedSession();
+        const current = await fetch(endpoint('/api/projects'), {
+          headers: { Cookie: session.cookie },
+        });
+        const etag = current.headers.get('etag');
+        const before = await current.json();
+        assert.ok(before.length, 'seed contains projects');
+        const target = before[0];
+
+        const hidden = await projectItemRequest(
+          session.cookie,
+          session.csrf,
+          etag,
+          target.id,
+          'PATCH',
+          { hidden: true },
+        );
+        assert.equal(hidden.status, 200);
+        const hiddenTag = hidden.headers.get('etag');
+        assert.ok(hiddenTag && hiddenTag !== etag);
+
+        const adminAfter = await fetch(endpoint('/api/projects'), {
+          headers: { Cookie: session.cookie },
+        });
+        const adminProjects = await adminAfter.json();
+        assert.equal(
+          adminProjects.find((project) => project.id === target.id).hidden,
+          true,
+        );
+
+        const publicAfter = await fetch(endpoint('/api/public-projects'));
+        const publicProjects = await publicAfter.json();
+        assert.equal(
+          publicProjects.some((project) => project.id === target.id),
+          false,
+        );
+        assert.equal(publicProjects.length, before.length - 1);
+
+        const shown = await projectItemRequest(
+          session.cookie,
+          session.csrf,
+          hiddenTag,
+          target.id,
+          'PATCH',
+          { hidden: false },
+        );
+        assert.equal(shown.status, 200);
+        const publicRestored = await fetch(endpoint('/api/public-projects'));
+        assert.equal(
+          (await publicRestored.json()).some(
+            (project) => project.id === target.id,
+          ),
+          true,
+        );
+      },
+    );
+
+    await t.test(
+      'deleting a project permanently removes it from admin and public data',
+      async () => {
+        const session = await authenticatedSession();
+        const current = await fetch(endpoint('/api/projects'), {
+          headers: { Cookie: session.cookie },
+        });
+        const etag = current.headers.get('etag');
+        const before = await current.json();
+        assert.ok(before.length, 'seed contains projects');
+        const target = before[before.length - 1];
+
+        const removed = await projectItemRequest(
+          session.cookie,
+          session.csrf,
+          etag,
+          target.id,
+          'DELETE',
+        );
+        assert.equal(removed.status, 200);
+        const deletedTag = removed.headers.get('etag');
+        assert.ok(deletedTag && deletedTag !== etag);
+
+        const adminAfter = await fetch(endpoint('/api/projects'), {
+          headers: { Cookie: session.cookie },
+        });
+        const adminProjects = await adminAfter.json();
+        assert.equal(adminProjects.length, before.length - 1);
+        assert.equal(
+          adminProjects.some((project) => project.id === target.id),
+          false,
+        );
+
+        const publicAfter = await fetch(endpoint('/api/public-projects'));
+        assert.equal(
+          (await publicAfter.json()).some(
+            (project) => project.id === target.id,
+          ),
+          false,
+        );
+
+        const restored = await putProjects(
+          session.cookie,
+          session.csrf,
+          deletedTag,
+          before,
+        );
+        assert.equal(restored.status, 200);
       },
     );
 

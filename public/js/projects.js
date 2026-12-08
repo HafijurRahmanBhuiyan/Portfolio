@@ -2,15 +2,28 @@
   'use strict';
   fetch('/api/public-projects', { cache: 'no-store' })
     .then(function (r) {
-      return r.ok ? r.json() : [];
+      return r.ok ? r.json() : null;
     })
     .then(function (items) {
-      if (!Array.isArray(items) || !items.length) return;
+      if (!Array.isArray(items)) return;
       var grid = document.querySelector('.project-grid'),
         template = grid && grid.querySelector('.pcard');
       if (!grid || !template) return;
+      var visible = items.filter(function (project) {
+        return project && project.hidden !== true;
+      });
       grid.replaceChildren();
-      items.forEach(function (p, i) {
+      var all = document.querySelector('[data-pfilter="all"]');
+      if (!visible.length) {
+        var empty = document.createElement('p');
+        empty.className = 'project-empty';
+        empty.textContent = 'No projects are currently published.';
+        grid.appendChild(empty);
+        if (all) all.textContent = 'All Projects (0)';
+        document.dispatchEvent(new Event('portfolio:projects-rendered'));
+        return;
+      }
+      visible.forEach(function (p, i) {
         var card = template.cloneNode(true);
         card.setAttribute('data-pcat', p.categories || '');
         card.querySelector('.pcard-num-token').textContent =
@@ -74,8 +87,8 @@
         links.appendChild(b);
         grid.appendChild(card);
       });
-      var all = document.querySelector('[data-pfilter="all"]');
-      if (all) all.textContent = 'All Projects (' + items.length + ')';
+      if (all) all.textContent = 'All Projects (' + visible.length + ')';
+      document.dispatchEvent(new Event('portfolio:projects-rendered'));
     })
     .catch(function () {});
 })();

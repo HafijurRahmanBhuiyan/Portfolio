@@ -86,6 +86,45 @@
     else message.removeAttribute('data-state');
   }
 
+  function makeIcon(name) {
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    var paths = {
+      hide: [
+        'M3 3l18 18',
+        'M10.6 10.6a2 2 0 0 0 2.8 2.8',
+        'M9.9 5.2A10.9 10.9 0 0 1 12 5c5 0 9 4.5 10 7a16.8 16.8 0 0 1-3.2 4.4',
+        'M6.3 6.3A17.6 17.6 0 0 0 2 12c1 2.5 5 7 10 7a10.7 10.7 0 0 0 4.2-.9',
+      ],
+      show: [
+        'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z',
+        'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+      ],
+      delete: [
+        'M3 6h18',
+        'M8 6V4h8v2',
+        'M19 6l-1 14H6L5 6',
+        'M10 11v6',
+        'M14 11v6',
+      ],
+    };
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    (paths[name] || []).forEach(function (d) {
+      var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+    });
+    return svg;
+  }
+
   function signedOut() {
     csrfToken = '';
     document.getElementById('dashboard').hidden = true;
@@ -312,6 +351,7 @@
         url: host || 'Project',
         status: draft.live ? 'Live' : 'Project',
         description: draft.description,
+        hidden: false,
       };
     }
     var project = Object.assign({}, existing, {
@@ -400,7 +440,8 @@
       options.headers || {},
     );
     if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
-    if (options.method === 'PUT') headers['If-Match'] = etag;
+    if (['PUT', 'PATCH', 'DELETE'].indexOf(options.method) !== -1)
+      headers['If-Match'] = etag;
     return fetch(url, Object.assign({}, options, { headers: headers })).then(
       function (r) {
         var csrf = r.headers.get('X-CSRF-Token');
@@ -483,10 +524,14 @@
       var row = rows[i];
       var handle = row.querySelector('.drag-handle');
       var edit = row.querySelector('.edit-project');
+      var hide = row.querySelector('.hide-project');
+      var remove = row.querySelector('.delete-project');
       var up = row.querySelector('.move-up');
       var down = row.querySelector('.move-down');
       if (handle) handle.disabled = saving;
       if (edit) edit.disabled = saving;
+      if (hide) hide.disabled = saving;
+      if (remove) remove.disabled = saving;
       if (up) up.disabled = saving || i === 0;
       if (down) down.disabled = saving || i === rows.length - 1;
     }
@@ -524,7 +569,9 @@
           ? '.move-down'
           : action === 'handle'
             ? '.drag-handle'
-            : '.edit-project';
+            : action === 'hidden'
+              ? '.hide-project'
+              : '.edit-project';
     var control = row.querySelector(selector);
     if ((!control || control.disabled) && action === 'up')
       control = row.querySelector('.move-down');
@@ -587,6 +634,110 @@
     document.getElementById('formTitle').textContent = 'Edit project';
     say('Editing ' + (project.title || 'project') + '.');
     form.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  function updateProjectHidden(id, hidden) {
+    var index = indexOfId(id);
+    if (index >= 0)
+      items[index] = Object.assign({}, items[index], { hidden: hidden });
+    for (var i = 0; i < committedItems.length; i++)
+      if (committedItems[i].id === id)
+        committedItems[i] = Object.assign({}, committedItems[i], {
+          hidden: hidden,
+        });
+    if (editingProject && editingProject.id === id)
+      editingProject = Object.assign({}, editingProject, { hidden: hidden });
+  }
+
+  function nextProjectIdAfter(id) {
+    var index = indexOfId(id);
+    if (index < 0) return '';
+    if (items[index + 1]) return items[index + 1].id;
+    if (items[index - 1]) return items[index - 1].id;
+    return '';
+  }
+
+  function setProjectHidden(project, hidden) {
+    if (saving) return;
+    var title = project.title || 'project';
+    setSaving(true);
+    say((hidden ? 'Hiding ' : 'Showing ') + title + '…');
+    api('/api/projects/' + encodeURIComponent(project.id), {
+      method: 'PATCH',
+      body: JSON.stringify({ hidden: hidden }),
+    })
+      .then(function () {
+        updateProjectHidden(project.id, hidden);
+        setSaving(false);
+        render({ id: project.id, action: 'hidden' });
+        say(
+          hidden
+            ? 'Hidden "' + title + '" from your public portfolio.'
+            : 'Showing "' + title + '" on your public portfolio.',
+          'success',
+        );
+      })
+      .catch(function (err) {
+        setSaving(false);
+        if (err.status === 409 || err.status === 404) {
+          refresh().then(function (loaded) {
+            say(
+              loaded
+                ? 'Projects changed in another session. The latest projects have been loaded.'
+                : 'The project list changed. Refresh the page and try again.',
+              'error',
+            );
+          });
+          return;
+        }
+        say(err.message, 'error');
+      });
+  }
+
+  function deleteProject(project) {
+    if (saving) return;
+    var title = project.title || 'project';
+    if (
+      !window.confirm(
+        'Permanently delete "' + title + '"? This cannot be undone.',
+      )
+    )
+      return;
+    setSaving(true);
+    say('Deleting ' + title + '…');
+    api('/api/projects/' + encodeURIComponent(project.id), {
+      method: 'DELETE',
+    })
+      .then(function () {
+        var nextId = nextProjectIdAfter(project.id);
+        items = items.filter(function (item) {
+          return item.id !== project.id;
+        });
+        committedItems = committedItems.filter(function (item) {
+          return item.id !== project.id;
+        });
+        if (editingProject && editingProject.id === project.id)
+          resetProjectForm();
+        syncOrderDirty();
+        setSaving(false);
+        render(nextId ? { id: nextId, action: 'edit' } : null);
+        say('Project deleted permanently.', 'success');
+      })
+      .catch(function (err) {
+        setSaving(false);
+        if (err.status === 409 || err.status === 404) {
+          refresh().then(function (loaded) {
+            say(
+              loaded
+                ? 'Projects changed in another session. The latest projects have been loaded.'
+                : 'The project list changed. Refresh the page and try again.',
+              'error',
+            );
+          });
+          return;
+        }
+        say(err.message, 'error');
+      });
   }
 
   function rowAtPoint(clientY) {
@@ -726,11 +877,15 @@
         positionLabel = document.createElement('span'),
         positionValue = document.createElement('span'),
         title = document.createElement('strong'),
+        hiddenBadge = document.createElement('span'),
         actions = document.createElement('div'),
         edit = document.createElement('button'),
+        toggleHidden = document.createElement('button'),
         up = document.createElement('button'),
-        down = document.createElement('button');
+        down = document.createElement('button'),
+        deleteButton = document.createElement('button');
       row.className = 'project-row';
+      if (project.hidden === true) row.classList.add('is-hidden');
       row.setAttribute('role', 'listitem');
       rowIds.set(row, project.id);
 
@@ -761,6 +916,10 @@
 
       title.className = 'project-title';
       title.textContent = project.title;
+      if (project.hidden === true) {
+        hiddenBadge.className = 'hidden-badge';
+        hiddenBadge.textContent = 'Hidden';
+      }
 
       actions.className = 'project-row-actions';
       edit.type = 'button';
@@ -769,6 +928,28 @@
       edit.setAttribute('aria-label', 'Edit ' + (project.title || 'project'));
       edit.addEventListener('click', function () {
         editProject(project);
+      });
+
+      toggleHidden.type = 'button';
+      toggleHidden.className = 'btn hide-project';
+      toggleHidden.setAttribute(
+        'aria-label',
+        (project.hidden === true ? 'Show ' : 'Hide ') +
+          (project.title || 'project') +
+          (project.hidden === true
+            ? ' on the portfolio'
+            : ' from the portfolio'),
+      );
+      toggleHidden.title =
+        project.hidden === true ? 'Show on portfolio' : 'Hide from portfolio';
+      toggleHidden.appendChild(
+        makeIcon(project.hidden === true ? 'show' : 'hide'),
+      );
+      var toggleLabel = document.createElement('span');
+      toggleLabel.textContent = project.hidden === true ? 'Show' : 'Hide';
+      toggleHidden.appendChild(toggleLabel);
+      toggleHidden.addEventListener('click', function () {
+        setProjectHidden(project, project.hidden !== true);
       });
 
       up.type = 'button';
@@ -793,8 +974,25 @@
         moveProject(project.id, 1);
       });
 
-      actions.append(edit, up, down);
-      row.append(handle, position, title, actions);
+      deleteButton.type = 'button';
+      deleteButton.className = 'btn delete-project';
+      deleteButton.setAttribute(
+        'aria-label',
+        'Delete ' + (project.title || 'project') + ' permanently',
+      );
+      deleteButton.title = 'Delete permanently';
+      deleteButton.appendChild(makeIcon('delete'));
+      var deleteLabel = document.createElement('span');
+      deleteLabel.textContent = 'Delete';
+      deleteButton.appendChild(deleteLabel);
+      deleteButton.addEventListener('click', function () {
+        deleteProject(project);
+      });
+
+      actions.append(edit, toggleHidden, up, down, deleteButton);
+      row.append(handle, position, title);
+      if (project.hidden === true) row.appendChild(hiddenBadge);
+      row.appendChild(actions);
       list.appendChild(row);
     });
     applyRowState();

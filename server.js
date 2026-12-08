@@ -249,6 +249,13 @@ async function mutationProtection(req, res, next) {
     res.status(503).json({ error: 'Service temporarily unavailable.' });
   }
 }
+function ifMatchVersion(req) {
+  const match = /^"(\d+)"$/.exec(req.get('If-Match') || '');
+  return match ? Number(match[1]) : null;
+}
+function validProjectId(value) {
+  return /^[A-Za-z0-9_-]{1,80}$/.test(value || '') ? value : '';
+}
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 app.get('/api/ready', async (_req, res) => {
   try {
@@ -440,7 +447,7 @@ app.get('/api/uploads/:file', (req, res) => {
 app.get('/api/public-projects', async (_req, res) => {
   try {
     const { rows } = await pool.query(
-      'SELECT data FROM projects ORDER BY sort_order,id',
+      "SELECT data FROM projects WHERE data->>'hidden' IS DISTINCT FROM 'true' ORDER BY sort_order,id",
     );
     res.set('Cache-Control', 'no-store');
     res.json(rows.map((x) => x.data));
@@ -471,8 +478,8 @@ app.put('/api/projects', mutationProtection, async (req, res) => {
   } catch {
     return res.status(400).json({ error: 'Invalid project list.' });
   }
-  const match = /^"(\d+)"$/.exec(req.get('If-Match') || '');
-  if (!match)
+  const version = ifMatchVersion(req);
+  if (version === null)
     return res.status(428).json({ error: 'Refresh projects before saving.' });
   const client = await pool.connect();
   try {
@@ -480,7 +487,7 @@ app.put('/api/projects', mutationProtection, async (req, res) => {
     const current = await client.query(
       'SELECT version FROM project_collection WHERE id=1 FOR UPDATE',
     );
-    if (Number(match[1]) !== current.rows[0].version) {
+    if (version !== current.rows[0].version) {
       await client.query('ROLLBACK');
       return res.status(409).json({
         error:
@@ -521,6 +528,140 @@ app.put('/api/projects', mutationProtection, async (req, res) => {
       await client.query('ROLLBACK');
     } catch {}
     res.status(500).json({ error: 'Could not save projects.' });
+  } finally {
+    client.release();
+  }
+});
+app.patch('/api/projects/:id', mutationProtection, async (req, res) => {
+  const id = validProjectId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid project ID.' });
+  if (!req.body || typeof req.body.hidden !== 'boolean')
+    return res.status(400).json({ error: 'Set hidden to true or false.' });
+  const version = ifMatchVersion(req);
+  if (version === null)
+    return res.status(428).json({ error: 'Refresh projects before saving.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const current = await client.query(
+      'SELECT version FROM project_collection WHERE id=1 FOR UPDATE',
+    );
+    if (version !== current.rows[0].version) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error:
+          'Projects changed in another session. Refresh and review the latest version.',
+      });
+    }
+    const existing = await client.query(
+      'SELECT data FROM projects WHERE id=$1 FOR UPDATE',
+      [id],
+    );
+    if (!existing.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Project not found.' });
+    }
+    let project;
+    try {
+      project = cleanProject({
+        ...existing.rows[0].data,
+        hidden: req.body.hidden,
+      });
+    } catch {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Invalid project data.' });
+    }
+    await client.query('UPDATE projects SET data=$2 WHERE id=$1', [
+      id,
+      project,
+    ]);
+    const updated = await client.query(
+      'UPDATE project_collection SET version=version+1,updated_at=now() WHERE id=1 RETURNING version',
+    );
+    await client.query(
+      'INSERT INTO admin_audit(request_id,session_ref,actor,action,resource,summary) VALUES($1,$2,$3,$4,$5,$6)',
+      [
+        req.id,
+        req.session.token_hash,
+        req.session.admin_id,
+        req.body.hidden ? 'hide' : 'unhide',
+        'projects',
+        JSON.stringify({ id, hidden: req.body.hidden }),
+      ],
+    );
+    await client.query('COMMIT');
+    res.set('ETag', `"${updated.rows[0].version}"`).json({ ok: true, project });
+  } catch (error) {
+    console.log(
+      JSON.stringify({
+        type: 'project_visibility_failed',
+        requestId: req.id,
+        sqlState: error?.code || 'unknown',
+      }),
+    );
+    try {
+      await client.query('ROLLBACK');
+    } catch {}
+    res.status(500).json({ error: 'Could not update project visibility.' });
+  } finally {
+    client.release();
+  }
+});
+app.delete('/api/projects/:id', mutationProtection, async (req, res) => {
+  const id = validProjectId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid project ID.' });
+  const version = ifMatchVersion(req);
+  if (version === null)
+    return res.status(428).json({ error: 'Refresh projects before saving.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const current = await client.query(
+      'SELECT version FROM project_collection WHERE id=1 FOR UPDATE',
+    );
+    if (version !== current.rows[0].version) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error:
+          'Projects changed in another session. Refresh and review the latest version.',
+      });
+    }
+    const removed = await client.query(
+      'DELETE FROM projects WHERE id=$1 RETURNING id',
+      [id],
+    );
+    if (!removed.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Project not found.' });
+    }
+    const updated = await client.query(
+      'UPDATE project_collection SET version=version+1,updated_at=now() WHERE id=1 RETURNING version',
+    );
+    await client.query(
+      'INSERT INTO admin_audit(request_id,session_ref,actor,action,resource,summary) VALUES($1,$2,$3,$4,$5,$6)',
+      [
+        req.id,
+        req.session.token_hash,
+        req.session.admin_id,
+        'delete',
+        'projects',
+        JSON.stringify({ id }),
+      ],
+    );
+    await client.query('COMMIT');
+    res.set('ETag', `"${updated.rows[0].version}"`).json({ ok: true });
+  } catch (error) {
+    console.log(
+      JSON.stringify({
+        type: 'project_delete_failed',
+        requestId: req.id,
+        sqlState: error?.code || 'unknown',
+      }),
+    );
+    try {
+      await client.query('ROLLBACK');
+    } catch {}
+    res.status(500).json({ error: 'Could not delete project.' });
   } finally {
     client.release();
   }
